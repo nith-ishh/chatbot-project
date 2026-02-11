@@ -13,15 +13,19 @@ const PORT = process.env.PORT || 5000;
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-app.use(express.static("."));
-app.use(express.json({ limit: "10mb" }));
+/* ✅ SERVE PUBLIC FILES (CSS, JS, HTML) */
 app.use(express.static(path.join(__dirname, "public")));
+app.use(express.json({ limit: "10mb" }));
 
+/* ✅ LOAD INDEX FILE */
 app.get("/", (req, res) => {
-  res.sendFile(path.join(__dirname, "index.html"));
+  res.sendFile(path.join(__dirname, "public", "index.html"));
 });
 
+/* ================= API CONFIG ================= */
+
 const API_KEY = process.env.GOOGLE_API_KEY;
+
 if (!API_KEY) {
   console.error("❌ GOOGLE_API_KEY missing");
 }
@@ -35,7 +39,10 @@ const MODEL_QUEUE = [
 
 const wait = (ms) => new Promise(r => setTimeout(r, ms));
 
+/* ================= AI GENERATION ================= */
+
 async function generateContent(prompt, history, modelIndex = 0, retries = 2) {
+
   const model = MODEL_QUEUE[modelIndex] || MODEL_QUEUE[0];
 
   const url =
@@ -46,6 +53,7 @@ async function generateContent(prompt, history, modelIndex = 0, retries = 2) {
   if (Array.isArray(history)) {
     history.forEach(m => {
       if (!m.content) return;
+
       contents.push({
         role: m.role === "user" ? "user" : "model",
         parts: [{ text: m.content }]
@@ -53,9 +61,13 @@ async function generateContent(prompt, history, modelIndex = 0, retries = 2) {
     });
   }
 
-  contents.push({ role: "user", parts: [{ text: prompt }] });
+  contents.push({
+    role: "user",
+    parts: [{ text: prompt }]
+  });
 
   try {
+
     const response = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -65,6 +77,7 @@ async function generateContent(prompt, history, modelIndex = 0, retries = 2) {
     const data = await response.json();
 
     if (!response.ok) {
+
       if ([404, 429, 500].includes(response.status)) {
 
         if (modelIndex < MODEL_QUEUE.length - 1) {
@@ -83,38 +96,58 @@ async function generateContent(prompt, history, modelIndex = 0, retries = 2) {
     return { data, usedModel: model };
 
   } catch (err) {
+
     if (retries > 0) {
       await wait(1000);
       return generateContent(prompt, history, modelIndex, retries - 1);
     }
+
     throw err;
   }
 }
 
+/* ================= TEXT GENERATION ROUTE ================= */
+
 app.post("/generate", async (req, res) => {
+
   const { prompt, history } = req.body;
 
-  if (!prompt) return res.status(400).json({ error: "Prompt missing" });
+  if (!prompt) {
+    return res.status(400).json({ error: "Prompt missing" });
+  }
 
   try {
+
     const result = await generateContent(prompt, history);
 
     const text =
       result.data?.candidates?.[0]?.content?.parts?.[0]?.text ||
       "No response";
 
-    res.json({ response: text, model: result.usedModel });
+    res.json({
+      response: text,
+      model: result.usedModel
+    });
 
   } catch (err) {
-    res.status(500).json({ error: err.message });
+
+    res.status(500).json({
+      error: err.message
+    });
   }
 });
 
+/* ================= PDF EXPORT ROUTE ================= */
+
 app.post("/exportPDF", async (req, res) => {
+
   try {
+
     const { content } = req.body;
 
-    if (!content) return res.status(400).json({ error: "No content" });
+    if (!content) {
+      return res.status(400).json({ error: "No content" });
+    }
 
     const pdfDoc = await PDFDocument.create();
     let page = pdfDoc.addPage([595, 842]);
@@ -137,7 +170,7 @@ app.post("/exportPDF", async (req, res) => {
         y,
         size: 12,
         font,
-        color: rgb(0, 0, 0),
+        color: rgb(0, 0, 0)
       });
 
       y -= 17;
@@ -146,11 +179,24 @@ app.post("/exportPDF", async (req, res) => {
     const pdfBytes = await pdfDoc.save();
 
     res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", "attachment; filename=chat.pdf");
+
     res.send(Buffer.from(pdfBytes));
 
   } catch (err) {
-    res.status(500).json({ error: err.message });
+
+    res.status(500).json({
+      error: err.message
+    });
   }
 });
+
+/* ================= LOCAL SERVER ================= */
+
+if (process.env.NODE_ENV !== "production") {
+  app.listen(PORT, () => {
+    console.log(`✅ Server running on http://localhost:${PORT}`);
+  });
+}
 
 export default app;
